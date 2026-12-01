@@ -1,0 +1,160 @@
+name: Voting App CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+
+      - name: Lint and smoke-test vote (Python)
+        run: |
+          python -m py_compile vote/app.py
+          pip install --no-cache-dir flake8 -r vote/requirements.txt
+          flake8 vote/app.py --select=E9,F63,F7,F82 --show-source
+          python -c "import sys; sys.path.insert(0, 'vote'); import app; print('vote import ok')"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18.20.4"
+
+      - name: Install and syntax-check result (Node.js)
+        run: |
+          npm ci --prefix result
+          node --check result/server.js
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "7.0.x"
+
+      - name: Restore and build worker (.NET)
+        run: |
+          dotnet restore worker/Worker.csproj
+          dotnet build worker/Worker.csproj --configuration Release --no-restore
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Validate Helm chart
+        run: |
+          helm lint ./helm/voting-app
+          helm template voting-app ./helm/voting-app > /dev/null
+
+  build-scan-push:
+    name: Build, Scan & Push (${{ matrix.service }})
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [vote, result, worker]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Determine container registry host
+        id: registry
+        env:
+          REGISTRY_URL: ${{ secrets.REGISTRY_URL }}
+        run: |
+          if [ -z "$REGISTRY_URL" ]; then
+            echo "ERROR: REGISTRY_URL secret is not configured." >&2
+            exit 1
+          fi
+          FIRST_SEGMENT="${REGISTRY_URL%%/*}"
+          if [[ "$FIRST_SEGMENT" == *.* || "$FIRST_SEGMENT" == *:* ]]; then
+            echo "host=$FIRST_SEGMENT" >> "$GITHUB_OUTPUT"
+          else
+            echo "host=docker.io" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.registry.outputs.host }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      - name: Build Docker image (${{ matrix.service }})
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          load: true
+          push: false
+          tags: |
+            ${{ secrets.REGISTRY_URL }}/${{ matrix.service }}:${{ github.sha }}
+            ${{ secrets.REGISTRY_URL }}/${{ matrix.service }}:latest
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ secrets.REGISTRY_URL }}/${{ matrix.service }}:${{ github.sha }}
+          format: table
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          # Set exit-code to '1' to block deployment on fixable CRITICAL/HIGH CVEs
+          exit-code: "0"
+
+      - name: Push SHA-tagged image
+        run: |
+          docker push "${{ secrets.REGISTRY_URL }}/${{ matrix.service }}:${{ github.sha }}"
+          docker push "${{ secrets.REGISTRY_URL }}/${{ matrix.service }}:latest"
+
+  deploy:
+    name: Helm Deploy to GKE
+    needs: build-scan-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure kubectl from KUBE_CONFIG_DATA
+        env:
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+        run: |
+          if [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "ERROR: KUBE_CONFIG_DATA secret is not configured." >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.kube"
+          echo "$KUBE_CONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl cluster-info
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Deploy voting-app with Helm
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          HELM_ARGS=(
+            upgrade --install voting-app ./helm/voting-app
+            -n voting-app --create-namespace
+            --set "global.imageRegistry=${{ secrets.REGISTRY_URL }}"
+            --set "global.imageTag=${{ github.sha }}"
+            --wait --timeout 5m
+          )
+          if [ -n "$POSTGRES_PASSWORD" ]; then
+            HELM_ARGS+=(--set "postgres.auth.password=${POSTGRES_PASSWORD}")
+          fi
+          helm "${HELM_ARGS[@]}"
+          kubectl get pods,svc -n voting-app

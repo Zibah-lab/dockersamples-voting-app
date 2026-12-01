@@ -1,0 +1,98 @@
+global:
+  # Optional container registry prefix (e.g. "ghcr.io/zibah-lab" or "docker.io/myuser")
+  imageRegistry: ""
+  # Global image tag overridden by CI/CD (--set global.imageTag=${{ github.sha }})
+  imageTag: ""
+
+vote:
+  replicaCount: 1
+  image:
+    repository: dockersamples/examplevotingapp_vote
+    tag: ""
+    pullPolicy: IfNotPresent
+  service:
+    type: LoadBalancer
+    port: 8080
+    targetPort: 80
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+result:
+  replicaCount: 1
+  image:
+    repository: dockersamples/examplevotingapp_result
+    tag: ""
+    pullPolicy: IfNotPresent
+  service:
+    type: LoadBalancer
+    port: 8081
+    targetPort: 8081
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+worker:
+  replicaCount: 1
+  image:
+    repository: dockersamples/examplevotingapp_worker
+    tag: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+redis:
+  replicaCount: 1
+  image:
+    repository: redis
+    tag: "7.2-alpine"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 6379
+    targetPort: 6379
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+postgres:
+  replicaCount: 1
+  image:
+    repository: postgres
+    tag: "15-alpine"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 5432
+    targetPort: 5432
+  auth:
+    secretName: postgres-secret
+    existingSecret: ""
+    user: postgres
+    database: postgres
+    # Never commit a real password here. Pass via --set postgres.auth.password=... or existingSecret.
+    password: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

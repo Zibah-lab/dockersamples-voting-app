@@ -1,65 +1,130 @@
-# Example Voting App
+# Example Voting App — DevOps Capstone 1
 
-A simple distributed application running across multiple Docker containers.
+A hardened, Kubernetes-ready distributed voting application built with Python (`vote`), Node.js (`result`), .NET 7 (`worker`), Redis, and PostgreSQL, provisioned on **GCP GKE** with **Terraform**, packaged as a single **Umbrella Helm Chart**, and automated via **GitHub Actions CI/CD**.
 
-## Getting started
+## Repository Structure
 
-Download [Docker Desktop](https://www.docker.com/products/docker-desktop) for Mac or Windows. [Docker Compose](https://docs.docker.com/compose) will be automatically installed. On Linux, make sure you have the latest version of [Compose](https://docs.docker.com/compose/install/).
-
-This solution uses Python, Node.js, .NET, with Redis for messaging and Postgres for storage.
-
-Run in this directory to build and run the app:
-
-```shell
-docker compose up
+```text
+example-voting-app/
+├── .github/workflows/ci-cd.yml    # Test -> Build -> Trivy Scan -> Push -> Helm Deploy
+├── vote/                          # Python voting frontend (pinned base, UID 10001)
+├── result/                        # Node.js live results UI (pinned base, UID 10001)
+├── worker/                        # .NET 7 vote processor (pinned base, UID 10001)
+├── terraform/                     # GCP GKE cluster IaC in the default VPC
+├── helm/voting-app/               # Umbrella Helm chart (vote, result, worker, redis, db + Secret)
+├── docs/architecture.md           # Mermaid.js CI/CD & GKE architecture diagram
+└── docker-compose.yml             # Local development stack
 ```
 
-The `vote` app will be running at [http://localhost:8080](http://localhost:8080), and the `results` will be at [http://localhost:8081](http://localhost:8081).
+---
 
-Alternately, if you want to run it on a [Docker Swarm](https://docs.docker.com/engine/swarm/), first make sure you have a swarm. If you don't, run:
+## 1. Local Verification (Docker Compose)
 
-```shell
-docker swarm init
+```powershell
+cd example-voting-app
+docker compose up --build -d
 ```
 
-Once you have your swarm, in this directory run:
+- **Vote UI:** `http://localhost:8080`
+- **Result UI:** `http://localhost:8081`
+- **Verify non-root user (`uid=10001`):**
+  ```powershell
+  docker compose exec vote id
+  docker compose exec result id
+  docker compose exec worker id
+  ```
+- **Tear down:** `docker compose down -v`
 
-```shell
-docker stack deploy --compose-file docker-stack.yml vote
+---
+
+## 2. Provision GKE Cluster with Terraform
+
+1. Authenticate `gcloud` and Application Default Credentials:
+   ```powershell
+   gcloud auth login
+   gcloud auth application-default login
+   gcloud config set project YOUR_GCP_PROJECT_ID
+   ```
+2. Copy the example variables file (kept out of Git by `.gitignore`):
+   ```powershell
+   cd terraform
+   Copy-Item terraform.tfvars.example terraform.tfvars
+   # Edit terraform.tfvars with your project_id
+   ```
+3. Initialize, validate, and apply:
+   ```powershell
+   terraform init
+   terraform validate
+   terraform apply -auto-approve
+   ```
+4. Configure `kubectl`:
+   ```powershell
+   # Run the command returned by:
+   terraform output -raw kubeconfig_command
+   kubectl get nodes
+   ```
+5. **Lifecycle drill (destroy & recreate cleanly):**
+   ```powershell
+   terraform destroy -auto-approve
+   terraform apply -auto-approve
+   ```
+
+---
+
+## 3. Deploy with Helm
+
+Validate the chart locally:
+```powershell
+helm lint ./helm/voting-app
+helm template voting-app ./helm/voting-app
 ```
 
-## Run the app in Kubernetes
+Install or upgrade on GKE (never commit passwords to Git; pass at deploy time or rely on the generated K8s `Secret`):
+```powershell
+helm upgrade --install voting-app ./helm/voting-app `
+  -n voting-app --create-namespace `
+  --set postgres.auth.password="YOUR_STRONG_PASSWORD"
 
-The folder k8s-specifications contains the YAML specifications of the Voting App's services.
-
-Run the following command to create the deployments and services. Note it will create these resources in your current namespace (`default` if you haven't changed it.)
-
-```shell
-kubectl create -f k8s-specifications/
+kubectl get pods,svc -n voting-app
 ```
 
-The `vote` web app is then available on port 31000 on each host of the cluster, the `result` web app is available on port 31001.
+---
 
-To remove them, run:
+## 4. GitHub Actions CI/CD Secrets
 
-```shell
-kubectl delete -f k8s-specifications/
+Configure the following secrets in **GitHub Repository $\rightarrow$ Settings $\rightarrow$ Secrets and variables $\rightarrow$ Actions**:
+
+| Secret | Purpose |
+| :--- | :--- |
+| `REGISTRY_URL` | Target registry & namespace (e.g. `ghcr.io/zibah-lab` or `docker.io/username`) |
+| `REGISTRY_USERNAME` | Registry username |
+| `REGISTRY_TOKEN` | Registry Personal Access Token / password |
+| `KUBE_CONFIG_DATA` | Base64-encoded kubeconfig for cluster access (e.g., ServiceAccount kubeconfig) |
+| `POSTGRES_PASSWORD` | *(Optional)* Explicit PostgreSQL password passed to the Helm `Secret` |
+
+---
+
+## 5. Live Rollback Drill
+
+```powershell
+# 1. Inspect release history
+helm history voting-app -n voting-app
+
+# 2. Ship a broken release intentionally
+helm upgrade voting-app ./helm/voting-app -n voting-app --set vote.image.tag=broken-tag-999
+
+# 3. Observe ImagePullBackOff on the vote pod
+kubectl get pods -n voting-app
+
+# 4. Roll back to the previous healthy revision (e.g. revision 1)
+helm rollback voting-app 1 -n voting-app
+
+# 5. Confirm recovery
+kubectl get pods -n voting-app
 ```
+
+---
 
 ## Architecture
 
-![Architecture diagram](architecture.excalidraw.png)
-
-* A front-end web app in [Python](/vote) which lets you vote between two options
-* A [Redis](https://hub.docker.com/_/redis/) which collects new votes
-* A [.NET](/worker/) worker which consumes votes and stores them in…
-* A [Postgres](https://hub.docker.com/_/postgres/) database backed by a Docker volume
-* A [Node.js](/result) web app which shows the results of the voting in real time
-
-## Notes
-
-The voting application only accepts one vote per client browser. It does not register additional votes if a vote has already been submitted from a client.
-
-This isn't an example of a properly architected perfectly designed distributed app... it's just a simple
-example of the various types of pieces and languages you might see (queues, persistent data, etc), and how to
-deal with them in Docker at a basic level.
+See [docs/architecture.md](docs/architecture.md) for the full Mermaid.js CI/CD and Kubernetes architecture diagram.
