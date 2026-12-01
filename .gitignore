@@ -4,3 +4,25 @@ bin/
 obj/
 .vs/
 node_modules/
+
+# Secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+*kubeconfig*
+
+# Terraform
+**/.terraform/*
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
