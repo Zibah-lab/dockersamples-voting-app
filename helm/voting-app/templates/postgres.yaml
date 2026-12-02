@@ -37,6 +37,8 @@ spec:
     metadata:
       labels:
         app: db
+      annotations:
+        checksum/postgres-secret: {{ .Values.postgres.auth.password | sha256sum | quote }}
     spec:
       containers:
         - name: postgres
