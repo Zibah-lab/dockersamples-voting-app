@@ -145,16 +145,30 @@ jobs:
       - name: Deploy voting-app with Helm
         env:
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          REGISTRY_URL: ${{ secrets.REGISTRY_URL }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: |
+          FIRST_SEGMENT="${REGISTRY_URL%%/*}"
+          if [[ "$FIRST_SEGMENT" == *.* || "$FIRST_SEGMENT" == *:* ]]; then
+            REGISTRY_HOST="$FIRST_SEGMENT"
+          else
+            REGISTRY_HOST="https://index.docker.io/v1/"
+          fi
+
           HELM_ARGS=(
             upgrade --install voting-app ./helm/voting-app
             -n voting-app --create-namespace
-            --set "global.imageRegistry=${{ secrets.REGISTRY_URL }}"
+            --set "global.imageRegistry=${REGISTRY_URL}"
             --set "global.imageTag=${{ github.sha }}"
+            --set "imagePullSecret.enabled=true"
+            --set "imagePullSecret.registry=${REGISTRY_HOST}"
+            --set-string "imagePullSecret.username=${REGISTRY_USERNAME}"
+            --set-string "imagePullSecret.password=${REGISTRY_TOKEN}"
             --wait --timeout 5m
           )
           if [ -n "$POSTGRES_PASSWORD" ]; then
-            HELM_ARGS+=(--set "postgres.auth.password=${POSTGRES_PASSWORD}")
+            HELM_ARGS+=(--set-string "postgres.auth.password=${POSTGRES_PASSWORD}")
           fi
           helm "${HELM_ARGS[@]}"
           kubectl get pods,svc -n voting-app

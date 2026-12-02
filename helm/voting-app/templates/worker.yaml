@@ -15,6 +15,10 @@ spec:
       labels:
         app: worker
     spec:
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
       containers:
         - name: worker
           image: {{ include "voting-app.image" (dict "name" "worker" "service" .Values.worker "global" .Values.global) | quote }}

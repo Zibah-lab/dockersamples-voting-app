@@ -15,6 +15,10 @@ spec:
       labels:
         app: result
     spec:
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
       containers:
         - name: result
           image: {{ include "voting-app.image" (dict "name" "result" "service" .Values.result "global" .Values.global) | quote }}

@@ -4,6 +4,14 @@ global:
   # Global image tag overridden by CI/CD (--set global.imageTag=${{ github.sha }})
   imageTag: ""
 
+imagePullSecret:
+  # Enable and pass credentials at deploy time via Helm --set flags (never commit secrets in Git)
+  enabled: false
+  name: regcred
+  registry: ""
+  username: ""
+  password: ""
+
 vote:
   replicaCount: 1
   image:
