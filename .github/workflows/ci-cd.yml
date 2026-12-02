@@ -86,7 +86,7 @@ jobs:
           fi
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ steps.registry.outputs.host }}
           username: ${{ secrets.REGISTRY_USERNAME }}
